@@ -1,0 +1,28 @@
+namespace daughter
+
+test "a matrix with ones on the diagonal gives back what it was given" {
+    let m: Vec<f32> = Vec.filled(M, 0.0f32)
+    for i in 0..N { m[i * N + i] = 1.0f32 }
+    let x: [f64; 128] = [0.0; 128]
+    for i in 0..N { x[i] = i.to_f64() / 7.0 }
+    let y = times(m, x)
+    for i in 0..N { assert y[i] == x[i] }
+}
+
+test "shares add up to one" {
+    let x: [f64; 4] = [0.0, 1.0, -3.0, 700.0]
+    softmax(mut x, 4)
+    assert (x[0] + x[1] + x[2] + x[3] - 1.0).abs() < 1e-12 && x[3] > 0.99
+}
+
+test "the dice are the ones on OpenAI's page" {
+    let seed: u32 = 26
+    assert roll(mut seed) == 0.5114786140620708 && roll(mut seed) == 0.74351347819902
+}
+
+test "a character it doesn't know is never picked" {
+    let p: [f64; 384] = [0.001; 384]
+    p[1] = 0.9
+    let seed: u32 = 1
+    for _ in 0..200u64 { assert pick(p, 1.0, roll(mut seed)) != 1 }
+}

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blood rain</title>
+<meta name="description" content="Every column is a poem, written as it falls by a very small language model. Touch one to read it.">
+<meta property="og:title" content="Blood rain">
+<meta property="og:description" content="Red Matrix rain you can read. Every column is a poem, written as it falls.">
+<meta property="og:image" content="https://channelminusone.github.io/rain/rain.jpg">
+<meta property="og:url" content="https://channelminusone.github.io/rain/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg">
+<link rel="preload" href="kai.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="rain" role="button" tabindex="0" aria-label="Columns of red Chinese characters falling down a dark screen. Each column is a poem being written. Press Enter to catch one."></canvas>
+<header><i class="bars" aria-hidden="true"></i><a href="https://x.com/ChannelMinusOne">CH −1</a></header>
+<section id="about">
+<h1>Blood rain</h1>
+<p>Every column is a poem, written as it falls by one of the small models OpenAI's agents called their daughter. Touch one to read it.</p>
+<p class="small"><span id="meter">Waking it up…</span></p>
+<p class="small"><button id="storm" type="button" aria-pressed="false">Pour</button> <a href="https://github.com/ChannelMinusOne/rain">How it works</a></p>
+</section>
+<dialog id="caught" aria-label="The poem you caught">
+<div>
+<p id="poem" lang="zh-Hant" translate="no" tabindex="-1" autofocus></p>
+<p class="small">Seed <b id="seed"></b> always writes this poem. You can check it on <a href="https://cdn.openai.com/ctf-cdn/daughter-poetry-sampler/ee89db84-2c67-4b71-8e74-06f09fb077b5/index.html">OpenAI's own page</a>: empty the opening line and put <span id="again"></span> in First seed.</p>
+<p class="buttons"><button id="back" type="button">Let it go</button><button id="copy" type="button">Copy its link</button><a id="post" class="button" target="_blank" rel="noopener">Post it</a></p>
+</div>
+</dialog>
+<script src="blood.js"></script>
+<script src="rain.js"></script>
+</body>
+</html>

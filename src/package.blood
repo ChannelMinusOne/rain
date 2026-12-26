@@ -1,0 +1,6 @@
+/// One of the small language models OpenAI's agents called their daughter, in Blood.
+Package {
+    name: "daughter"
+    version: "1.0.0"
+    ffi: Ffi { symbols: ["daughter_*"] }
+}

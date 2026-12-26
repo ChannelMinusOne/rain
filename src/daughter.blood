@@ -1,0 +1,242 @@
+/// A very small language model: 638,976 numbers, two layers, two heads each, and a pointer that can
+/// copy a character it has already seen.
+///
+/// The arithmetic, the order of the additions and the dice are the ones on OpenAI's page, so the
+/// same seed writes the same poem on both.
+namespace daughter
+
+/// Every vector is this wide.
+const N: u64 = 128
+/// The characters it knows.
+const V: u64 = 384
+/// How far back it can look.
+const SPAN: u64 = 128
+
+// Where the tables start, in the order the file keeps them.
+const MEANINGS: u64 = 0
+const BIAS: u64 = 49_152
+const POSITION: u64 = 98_304
+const INPUT: u64 = 147_456
+const OUTPUT: u64 = 212_992
+const LAYERS: u64 = 278_528
+const POINTER: u64 = 606_208
+/// Numbers in one N x N matrix.
+const M: u64 = 16_384
+
+/// `m x`. The matrix lies on its side and goes in four columns at a time, so one instruction can work
+/// on several sums at once while each of them still adds up from left to right.
+@overflow(wrap)
+fn times(m: [f32], x: [f64; 128]) -> [f64; 128] {
+    let y: [f64; 128] = [0.0; 128]
+    for four in 0..N / 4 {
+        let j = four * 4
+        let column = m[j * N..j * N + 4 * N]
+        for i in 0..N {
+            let s = y[i]
+            s += column[i].to_f64() * x[j]
+            s += column[N + i].to_f64() * x[j + 1]
+            s += column[2 * N + i].to_f64() * x[j + 2]
+            s += column[3 * N + i].to_f64() * x[j + 3]
+            y[i] = s
+        }
+    }
+    y
+}
+
+@overflow(wrap)
+fn norm(x: [f64; 128]) -> [f64; 128] {
+    let s = 0.0
+    for i in 0..N { s += x[i] * x[i] }
+    s = (s / N.to_f64() + 1e-6).sqrt()
+    let y: [f64; 128] = [0.0; 128]
+    for i in 0..N { y[i] = x[i] / s }
+    y
+}
+
+/// Scores in, shares out.
+@overflow(wrap)
+fn softmax(mut x: [f64], n: u64) {
+    let top = x[0]
+    for i in 1..n { if x[i] > top { top = x[i] } }
+    let sum = 0.0
+    for i in 0..n {
+        x[i] = (x[i] - top).exp()
+        sum += x[i]
+    }
+    for i in 0..n { x[i] = x[i] / sum }
+}
+
+/// How much the newest character looks back at each earlier one. Half of every key comes from the
+/// character before it.
+@overflow(wrap)
+fn look(w: [f32], mut mem: [f64], at: u64, head: u64, position: u64, x: [f64; 128], now: u64, cap: u64) -> [f64; 128] {
+    let q = times(w[at..at + M], x)
+    let k = times(w[at + M..at + 2 * M], x)
+    let keys = head * N * cap
+    let carry = 9 * N * cap + head * 64
+    for i in 0..64u64 {
+        mem[keys + i * cap + now] = if now == 0 { 0.0 } else { mem[carry + i] }
+        mem[keys + (i + 64) * cap + now] = k[i + 64]
+        mem[carry + i] = k[i]
+    }
+    let score: [f64; 128] = [0.0; 128]
+    for i in 0..N {
+        let a = q[i]
+        let row = mem[keys + i * cap..keys + i * cap + now + 1]
+        for then in 0..now + 1 { score[then] += a * row[then] }
+    }
+    for then in 0..now + 1 {
+        score[then] = score[then] / N.to_f64().sqrt() + w[position + now * SPAN + then].to_f64()
+    }
+    score
+}
+
+/// Reads one character. What it expects next is left at the end of `mem`.
+@overflow(wrap)
+fn step(w: [f32], t: [f64], mut mem: [f64], mut words: [u32], word: u32) {
+    let cap = words.len() - 2
+    let now = words[0].to_u64()
+    words[now + 2] = word
+    words[0] += 1
+    let x: [f64; 128] = [0.0; 128]
+    for i in 0..N { x[i] = t[i * V + word.to_u64()] }
+
+    for l in 0..2u64 {
+        let layer = LAYERS + l * 10 * M
+        let seen = norm(x)
+        for h in 0..2u64 {
+            let head = l * 2 + h
+            let at = layer + (2 + h * 4) * M
+            let weight = look(w, mut mem, at, head, POSITION + h * M, seen, now, cap)
+            softmax(mut weight, now + 1)
+            let values = (5 + head) * N * cap
+            let v = times(w[at + 2 * M..at + 3 * M], seen)
+            for i in 0..N { mem[values + now * N + i] = v[i] }
+            let sum: [f64; 128] = [0.0; 128]
+            for then in 0..now + 1 {
+                let a = weight[then]
+                let old = mem[values + then * N..values + then * N + N]
+                for i in 0..N { sum[i] += a * old[i] }
+            }
+            let o = times(w[at + 3 * M..at + 4 * M], sum)
+            for i in 0..N { x[i] += o[i] }
+        }
+        let inner = times(w[layer..layer + M], norm(x))
+        for i in 0..N { if inner[i] < 0.0 { inner[i] = 0.0 } }
+        let o = times(w[layer + M..layer + 2 * M], inner)
+        for i in 0..N { x[i] += o[i] }
+    }
+
+    let end = norm(x)
+    let both: [f64; 512] = [0.0; 512]
+    for four in 0..N / 4 {
+        let i = four * 4
+        let row = t[(N + i) * V..(N + i) * V + 4 * V]
+        for c in 0..V {
+            let s = both[c]
+            s += row[c] * end[i]
+            s += row[V + c] * end[i + 1]
+            s += row[2 * V + c] * end[i + 2]
+            s += row[3 * V + c] * end[i + 3]
+            both[c] = s
+        }
+    }
+    for c in 0..V { both[c] += w[BIAS + now * V + c].to_f64() }
+    let back = look(w, mut mem, POINTER, 4, POSITION + 2 * M, end, now, cap)
+    for then in 0..now + 1 { both[V + then] = back[then] }
+    softmax(mut both, V + now + 1)
+
+    let next = 9 * N * cap + 5 * 64
+    for c in 0..V { mem[next + c] = both[c] }
+    for then in 0..now + 1 { mem[next + words[then + 2].to_u64()] += both[V + then] }
+}
+
+/// The same dice as OpenAI's page.
+@overflow(wrap)
+fn roll(mut seed: u32) -> f64 {
+    seed += 0x6d2b_79f5
+    let z: u32 = (seed ^ (seed >> 15)) * (seed | 1)
+    z ^= z + (z ^ (z >> 7)) * (z | 61)
+    (z ^ (z >> 14)).to_f64() / 4_294_967_296.0
+}
+
+/// Picks the next character. Number 1 stands for "a character I don't know", and is never picked.
+@overflow(wrap)
+fn pick(p: [f64], heat: f64, dice: f64) -> u32 {
+    let l: [f64; 384] = [0.0; 384]
+    let top = -std.f64.INFINITY
+    for c in 0..V {
+        l[c] = if c == 1 { -std.f64.INFINITY } else { p[c].ln().to_f32().to_f64() }
+        if l[c] > top { top = l[c] }
+    }
+    let sum = 0.0
+    for c in 0..V {
+        l[c] = ((l[c] - top) / heat).exp()
+        sum += l[c]
+    }
+    let left = dice * sum
+    for c in 0..V {
+        left -= l[c]
+        if left < 0.0 { return c.to_u32() }
+    }
+    for c in 0..V { if l[c] == 1.0 { return c.to_u32() } }
+    0
+}
+
+/// A vector for each character: its own entry plus the sum of its meanings.
+@overflow(wrap)
+fn embed(w: [f32], from: u64, mut t: [f64], to: u64) {
+    for i in 0..N {
+        let row: [f64; 384] = [0.0; 384]
+        for j in 0..N {
+            let m = w[from + N * V + i * N + j].to_f64()
+            let meaning = w[MEANINGS + j * V..MEANINGS + j * V + V]
+            for c in 0..V { row[c] += m * meaning[c].to_f64() }
+        }
+        for c in 0..V { t[to + i * V + c] = w[from + i * V + c].to_f64() + row[c] }
+    }
+}
+
+/// Call once with the weights: fills `t` (2 x 128 x 384) and turns the matrices on their side.
+@export("daughter_wake")
+@overflow(wrap)
+pub fn wake(mut w: [f32], mut t: [f64]) {
+    embed(w, INPUT, mut t, 0)
+    embed(w, OUTPUT, mut t, N * V)
+    let at = LAYERS
+    while at < w.len() {
+        for i in 0..N {
+            for j in 0..i {
+                let a = w[at + i * N + j]
+                w[at + i * N + j] = w[at + j * N + i]
+                w[at + j * N + i] = a
+            }
+        }
+        at += M
+    }
+}
+
+/// Reads one character. `words` is [how many so far, dice, characters...]; `mem` holds
+/// 1,152 numbers for every character it has room for, plus 704.
+@export("daughter_read")
+@overflow(wrap)
+pub fn read(w: [f32], t: [f64], mut mem: [f64], mut words: [u32], word: u32) {
+    let cap = words.len() - 2
+    if words[0].to_u64() == cap {
+        let half = cap / 2
+        words[0] = 0
+        for i in 0..half { step(w, t, mut mem, mut words, words[cap - half + i + 2]) }
+    }
+    step(w, t, mut mem, mut words, word)
+}
+
+/// Writes `out.len()` characters. A cold heat repeats itself, a warm one wanders.
+@export("daughter_write")
+@overflow(wrap)
+pub fn write(w: [f32], t: [f64], mut mem: [f64], mut words: [u32], heat: f64, mut out: [u32]) {
+    let next = mem.len() - V
+    for word in mut out {
+        word = pick(mem[next..next + V], heat, roll(mut words[1]))
+        read(w, t, mut mem, mut words, word)
+    }
+}
